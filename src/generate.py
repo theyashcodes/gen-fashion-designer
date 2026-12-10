@@ -132,8 +132,23 @@ class FashionGenerator:
         return len(tokenizer(prompt).input_ids)
 
     def _remote_generate(self, prompt: str, n: int, steps: int, guidance: float, resolution: int | None) -> list:
-        headers = {"Content-Type": "application/json"}
         token = os.environ.get("HF_TOKEN", "").strip()
+        if "huggingface.co" in self.remote_url or not self.remote_url.startswith("http"):
+            from huggingface_hub import InferenceClient
+
+            model_id = self.remote_url
+            if "/models/" in model_id:
+                model_id = model_id.split("/models/", 1)[1].strip("/")
+            client = InferenceClient(provider="auto", api_key=token or None)
+            images = []
+            for _ in range(n):
+                try:
+                    images.append(client.text_to_image(prompt, model=model_id).convert("RGB"))
+                except Exception as err:
+                    raise RuntimeError(f"Remote inference failed: {err}") from err
+            return images
+
+        headers = {"Content-Type": "application/json"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
         res = int(resolution or self.cfg["sd"]["resolution"])

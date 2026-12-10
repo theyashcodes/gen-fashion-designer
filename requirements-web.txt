@@ -3,3 +3,4 @@ pyyaml>=6.0,<7.0
 pillow>=10,<12
 numpy>=1.26,<3
 psycopg[binary]>=3.2,<4
+huggingface_hub>=0.27,<1.0
