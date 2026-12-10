@@ -132,7 +132,29 @@ class FashionGenerator:
         tokenizer = self.text_encoder.tokenizer if model == "gan" else self.pipe.tokenizer
         return len(tokenizer(prompt).input_ids)
 
+    def _pollinations_generate(self, prompt: str, n: int, resolution: int | None) -> list:
+        res = int(resolution or self.cfg["sd"]["resolution"])
+        q = urllib.parse.quote(prompt, safe="")
+        images = []
+        for _ in range(n):
+            seed = secrets.randbelow(999999)
+            url = (f"https://gen.pollinations.ai/image/{q}"
+                   f"?model=flux&width={res}&height={res}&seed={seed}&nologo=true")
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            try:
+                with urllib.request.urlopen(req, timeout=90) as resp:
+                    images.append(Image.open(io.BytesIO(resp.read())).convert("RGB"))
+            except urllib.error.HTTPError as err:
+                detail = err.read().decode("utf-8", "ignore")[:200]
+                raise RuntimeError(f"Pollinations failed (HTTP {err.code}): {detail or err.reason}") from err
+            except urllib.error.URLError as err:
+                raise RuntimeError(f"Pollinations failed: {err}") from err
+        return images
+
     def _remote_generate(self, prompt: str, n: int, steps: int, guidance: float, resolution: int | None) -> list:
+        if self.remote_url.lower() == "pollinations" or "pollinations.ai" in self.remote_url.lower():
+            return self._pollinations_generate(prompt, n, resolution)
+
         token = os.environ.get("HF_TOKEN", "").strip()
         if "huggingface.co" in self.remote_url or not self.remote_url.startswith("http"):
             from huggingface_hub import InferenceClient
@@ -142,20 +164,12 @@ class FashionGenerator:
                 model_id = model_id.split("/models/", 1)[1].strip("/")
             client = InferenceClient(provider="auto", api_key=token or None)
             images = []
-            for i in range(n):
+            for _ in range(n):
                 try:
                     images.append(client.text_to_image(prompt, model=model_id).convert("RGB"))
                 except Exception as hf_err:
                     logging.warning("HF Inference failed (%s); falling back to Pollinations.", hf_err)
-                    res = int(resolution or self.cfg["sd"]["resolution"])
-                    q = urllib.parse.quote(prompt)
-                    url = f"https://image.pollinations.ai/prompt/{q}?width={res}&height={res}&seed={secrets.randbelow(999999)}&nologo=true"
-                    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-                    try:
-                        with urllib.request.urlopen(req, timeout=60) as resp:
-                            images.append(Image.open(io.BytesIO(resp.read())).convert("RGB"))
-                    except urllib.error.URLError as fallback_err:
-                        raise RuntimeError(f"Remote inference failed: {hf_err}") from fallback_err
+                    return self._pollinations_generate(prompt, n, resolution)
             return images
 
         headers = {"Content-Type": "application/json"}

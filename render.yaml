@@ -13,7 +13,7 @@ services:
       - key: GFD_SESSION_SECRET
         generateValue: true
       - key: GFD_INFERENCE_URL
-        value: https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell
+        value: pollinations
       - key: HF_TOKEN
         sync: false
 
