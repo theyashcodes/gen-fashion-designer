@@ -137,24 +137,43 @@ class FashionGenerator:
         if token:
             headers["Authorization"] = f"Bearer {token}"
         res = int(resolution or self.cfg["sd"]["resolution"])
+        is_flux = "flux" in self.remote_url.lower()
+        params = ({"num_inference_steps": min(4, int(steps))} if is_flux else {
+            "negative_prompt": self.cfg["sd"]["negative_prompt"],
+            "num_inference_steps": int(steps),
+            "guidance_scale": float(guidance),
+            "width": res,
+            "height": res,
+        })
         images = []
         for _ in range(n):
-            body = json.dumps({
-                "inputs": prompt,
-                "parameters": {
-                    "negative_prompt": self.cfg["sd"]["negative_prompt"],
-                    "num_inference_steps": int(steps),
-                    "guidance_scale": float(guidance),
-                    "width": res,
-                    "height": res,
-                },
-            }).encode("utf-8")
-            req = urllib.request.Request(self.remote_url, data=body, headers=headers, method="POST")
-            try:
-                with urllib.request.urlopen(req, timeout=90) as resp:
-                    images.append(Image.open(io.BytesIO(resp.read())).convert("RGB"))
-            except urllib.error.URLError as err:
-                raise RuntimeError(f"Remote inference failed: {err}") from err
+            payloads = [
+                {"inputs": prompt, "parameters": params},
+                {"inputs": prompt},
+            ]
+            last_err = None
+            for payload in payloads:
+                req = urllib.request.Request(
+                    self.remote_url,
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers=headers,
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=90) as resp:
+                        images.append(Image.open(io.BytesIO(resp.read())).convert("RGB"))
+                        last_err = None
+                        break
+                except urllib.error.HTTPError as err:
+                    detail = err.read().decode("utf-8", "ignore")[:200]
+                    last_err = RuntimeError(f"Remote inference failed (HTTP {err.code}): {detail or err.reason}")
+                    if err.code != 400:
+                        break
+                except urllib.error.URLError as err:
+                    last_err = RuntimeError(f"Remote inference failed: {err}")
+                    break
+            if last_err is not None:
+                raise last_err
         return images
 
     def _sync(self) -> None:

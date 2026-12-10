@@ -13,7 +13,7 @@ services:
       - key: GFD_SESSION_SECRET
         generateValue: true
       - key: GFD_INFERENCE_URL
-        value: https://router.huggingface.co/hf-inference/models/stable-diffusion-v1-5/stable-diffusion-v1-5
+        value: https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell
       - key: HF_TOKEN
         sync: false
 
