@@ -132,6 +132,68 @@ class FashionGenerator:
         tokenizer = self.text_encoder.tokenizer if model == "gan" else self.pipe.tokenizer
         return len(tokenizer(prompt).input_ids)
 
+    def _aihorde_generate(self, prompt: str, n: int, steps: int, guidance: float,
+                          resolution: int | None) -> list:
+        res = int(resolution or self.cfg["sd"]["resolution"])
+        res = max(256, min(512, (res // 64) * 64))
+        api_key = os.environ.get("AI_HORDE_API_KEY", "0000000000").strip() or "0000000000"
+        headers = {
+            "apikey": api_key,
+            "Content-Type": "application/json",
+            "Client-Agent": "GenerativeFashionDesigner:1.0",
+        }
+        payload = {
+            "prompt": f"{prompt} ### {self.cfg['sd']['negative_prompt']}",
+            "params": {
+                "sampler_name": "k_euler",
+                "cfg_scale": float(guidance),
+                "width": res,
+                "height": res,
+                "steps": min(25, max(8, int(steps))),
+                "n": int(n),
+            },
+            "nsfw": False,
+            "censor_nsfw": True,
+        }
+        req = urllib.request.Request(
+            "https://aihorde.net/api/v2/generate/async",
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                job_id = json.loads(resp.read().decode("utf-8"))["id"]
+        except urllib.error.HTTPError as err:
+            detail = err.read().decode("utf-8", "ignore")[:200]
+            raise RuntimeError(f"AI Horde submit failed (HTTP {err.code}): {detail or err.reason}") from err
+        except urllib.error.URLError as err:
+            raise RuntimeError(f"AI Horde submit failed: {err}") from err
+
+        status_url = f"https://aihorde.net/api/v2/generate/status/{job_id}"
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            time.sleep(3)
+            sreq = urllib.request.Request(status_url, headers=headers)
+            with urllib.request.urlopen(sreq, timeout=20) as sresp:
+                status = json.loads(sresp.read().decode("utf-8"))
+            if status.get("faulted"):
+                raise RuntimeError("AI Horde worker faulted; please try again.")
+            if status.get("done") or status.get("finished"):
+                images = []
+                for g in status.get("generations", []):
+                    img_ref = g.get("img", "")
+                    if img_ref.startswith("http"):
+                        with urllib.request.urlopen(img_ref, timeout=30) as iresp:
+                            images.append(Image.open(io.BytesIO(iresp.read())).convert("RGB"))
+                    elif img_ref:
+                        import base64
+                        images.append(Image.open(io.BytesIO(base64.b64decode(img_ref))).convert("RGB"))
+                if images:
+                    return images
+                raise RuntimeError("AI Horde returned no images.")
+        raise RuntimeError("AI Horde timed out waiting for a free GPU worker; please retry.")
+
     def _pollinations_generate(self, prompt: str, n: int, resolution: int | None) -> list:
         res = int(resolution or self.cfg["sd"]["resolution"])
         q = urllib.parse.quote(prompt, safe="")
@@ -152,8 +214,15 @@ class FashionGenerator:
         return images
 
     def _remote_generate(self, prompt: str, n: int, steps: int, guidance: float, resolution: int | None) -> list:
-        if self.remote_url.lower() == "pollinations" or "pollinations.ai" in self.remote_url.lower():
-            return self._pollinations_generate(prompt, n, resolution)
+        mode = self.remote_url.lower()
+        if mode == "aihorde" or "aihorde.net" in mode:
+            return self._aihorde_generate(prompt, n, steps, guidance, resolution)
+        if mode == "pollinations" or "pollinations.ai" in mode:
+            try:
+                return self._pollinations_generate(prompt, n, resolution)
+            except RuntimeError as err:
+                logging.warning("Pollinations failed (%s); falling back to AI Horde.", err)
+                return self._aihorde_generate(prompt, n, steps, guidance, resolution)
 
         token = os.environ.get("HF_TOKEN", "").strip()
         if "huggingface.co" in self.remote_url or not self.remote_url.startswith("http"):
@@ -168,8 +237,8 @@ class FashionGenerator:
                 try:
                     images.append(client.text_to_image(prompt, model=model_id).convert("RGB"))
                 except Exception as hf_err:
-                    logging.warning("HF Inference failed (%s); falling back to Pollinations.", hf_err)
-                    return self._pollinations_generate(prompt, n, resolution)
+                    logging.warning("HF Inference failed (%s); falling back to AI Horde.", hf_err)
+                    return self._aihorde_generate(prompt, n, steps, guidance, resolution)
             return images
 
         headers = {"Content-Type": "application/json"}

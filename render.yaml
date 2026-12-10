@@ -13,7 +13,7 @@ services:
       - key: GFD_SESSION_SECRET
         generateValue: true
       - key: GFD_INFERENCE_URL
-        value: pollinations
+        value: aihorde
       - key: HF_TOKEN
         sync: false
 
