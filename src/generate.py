@@ -141,6 +141,7 @@ class FashionGenerator:
             "apikey": api_key,
             "Content-Type": "application/json",
             "Client-Agent": "GenerativeFashionDesigner:1.0",
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
         }
         payload = {
             "prompt": f"{prompt} ### {self.cfg['sd']['negative_prompt']}",
