@@ -1,0 +1,17 @@
+data/
+weights/
+outputs/
+.smoke/
+.venv/
+*.pt
+*.ckpt
+*.safetensors
+*.npy
+*.zip
+__pycache__/
+.ipynb_checkpoints/
+.pytest_cache/
+.env
+.gradio/
+.claude/
+CLAUDE.md

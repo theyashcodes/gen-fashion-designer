@@ -1,0 +1,10 @@
+smoke: true
+data: {image_size: 64, val_size: 4, min_images_expected: 1}
+gan: {batch_size: 4, epochs: 2, sample_every_epochs: 1, ckpt_every_epochs: 1, log_every_iters: 1, num_workers: 0}
+sd: {base_model_id: hf-internal-testing/tiny-stable-diffusion-torch, variant: null, resolution: 64}
+lora: {rank: 4, alpha: 4, train_batch_size: 1, grad_accum_steps: 1, max_train_steps: 2, lr_warmup_steps: 0,
+       mixed_precision: "no", gradient_checkpointing: false, validation_every_steps: 2, ckpt_every_steps: 1,
+       log_every_steps: 1, num_workers: 0}
+generate: {steps: 2, safety_checker: false}
+eval: {num_val_images: 4, batch_size: 2, steps: 2, kid_subset_size: 2, kid_subsets: 2,
+       clip_model: openai/clip-vit-base-patch32, prompt_seeds: [0], grid_seeds: [0], latency_runs: 1}

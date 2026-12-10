@@ -1,0 +1,114 @@
+seed: 42
+
+data:
+  image_size: 512
+  pad_colour: [255, 255, 255]
+  val_size: 500
+  jpeg_quality: 95
+  min_images_expected: 12000
+  garment_labels: {1: top, 2: jacket, 3: skirt, 4: dress, 5: pants, 6: leggings, 21: jumpsuit}
+  palette:
+    black: [20, 20, 20]
+    white: [245, 245, 245]
+    grey: [128, 128, 128]
+    red: [190, 30, 45]
+    pink: [235, 150, 180]
+    orange: [235, 125, 40]
+    yellow: [240, 205, 60]
+    green: [50, 130, 70]
+    blue: [45, 85, 185]
+    navy: [30, 40, 85]
+    purple: [115, 60, 145]
+    brown: [115, 75, 45]
+    beige: [215, 195, 160]
+
+text_encoder:
+  model_id: openai/clip-vit-base-patch32
+  max_length: 77
+
+gan:
+  image_size: 128
+  z_dim: 128
+  text_dim: 512
+  cond_dim: 128
+  batch_size: 64
+  epochs: 120
+  lr_g: 0.0001
+  lr_d: 0.0004
+  betas: [0.0, 0.9]
+  mismatch_weight: 0.5
+  diffaug_policy: "color,translation"
+  sample_every_epochs: 5
+  ckpt_every_epochs: 5
+  keep_last_ckpts: 2
+  log_every_iters: 50
+  num_workers: 2
+
+sd:
+  base_model_id: stable-diffusion-v1-5/stable-diffusion-v1-5
+  variant: fp16
+  resolution: 512
+  negative_prompt: "lowres, blurry, deformed, bad anatomy, extra limbs, extra fingers, watermark, text, logo, cropped"
+
+lora:
+  rank: 16
+  alpha: 16
+  dropout: 0.0
+  target_modules: [to_q, to_k, to_v, to_out.0]
+  train_batch_size: 2
+  grad_accum_steps: 2
+  max_train_steps: 3000
+  learning_rate: 0.0001
+  lr_scheduler: constant_with_warmup
+  lr_warmup_steps: 100
+  adam_weight_decay: 0.01
+  max_grad_norm: 1.0
+  caption_dropout: 0.1
+  hflip_prob: 0.5
+  gradient_checkpointing: true
+  mixed_precision: fp16
+  validation_every_steps: 500
+  validation_prompt_ids: [1, 4, 6, 9]
+  ckpt_every_steps: 500
+  keep_last_ckpts: 2
+  log_every_steps: 25
+  num_workers: 2
+
+generate:
+  default_model: sd_lora
+  steps: 25
+  guidance_scale: 7.5
+  max_images: 4
+  safety_checker: true
+
+eval:
+  models: [gan, sd_base, sd_lora]
+  num_val_images: 500
+  batch_size: 4
+  steps: 25
+  guidance_scale: 7.5
+  seed: 42
+  kid_subset_size: 100
+  kid_subsets: 50
+  fid_feature: 2048
+  clip_model: openai/clip-vit-large-patch14
+  prompt_seeds: [0, 1, 2, 3]
+  grid_seeds: [0, 1]
+  latency_runs: 10
+
+prompts:
+  1: "a red floral sleeveless summer dress with a V-neck"
+  2: "a black long-sleeve turtleneck sweater with ribbed knit"
+  3: "a white short-sleeve cotton t-shirt with a crew neck"
+  4: "a navy denim jacket with long sleeves and metal buttons"
+  5: "a yellow striped short-sleeve shirt with a round neckline"
+  6: "a pink pleated midi skirt with a high waist"
+  7: "a green plaid long-sleeve flannel shirt"
+  8: "a beige trench coat with a belted waist and long sleeves"
+  9: "a purple satin off-shoulder evening gown"
+  10: "a grey hoodie with long sleeves and a front pocket"
+  11: "a blue and white checked sleeveless blouse with a square neckline"
+  12: "black slim-fit trousers with a white tank top"
+  13: "an orange graphic print crop top with short sleeves"
+  14: "a brown leather jacket over a white t-shirt and blue jeans"
+  15: "a white lace long-sleeve maxi dress with a high neck"
