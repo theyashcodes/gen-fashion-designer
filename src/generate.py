@@ -6,6 +6,7 @@ import os
 import secrets
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from PIL import Image
@@ -141,11 +142,20 @@ class FashionGenerator:
                 model_id = model_id.split("/models/", 1)[1].strip("/")
             client = InferenceClient(provider="auto", api_key=token or None)
             images = []
-            for _ in range(n):
+            for i in range(n):
                 try:
                     images.append(client.text_to_image(prompt, model=model_id).convert("RGB"))
-                except Exception as err:
-                    raise RuntimeError(f"Remote inference failed: {err}") from err
+                except Exception as hf_err:
+                    logging.warning("HF Inference failed (%s); falling back to Pollinations.", hf_err)
+                    res = int(resolution or self.cfg["sd"]["resolution"])
+                    q = urllib.parse.quote(prompt)
+                    url = f"https://image.pollinations.ai/prompt/{q}?width={res}&height={res}&seed={secrets.randbelow(999999)}&nologo=true"
+                    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                    try:
+                        with urllib.request.urlopen(req, timeout=60) as resp:
+                            images.append(Image.open(io.BytesIO(resp.read())).convert("RGB"))
+                    except urllib.error.URLError as fallback_err:
+                        raise RuntimeError(f"Remote inference failed: {hf_err}") from fallback_err
             return images
 
         headers = {"Content-Type": "application/json"}
