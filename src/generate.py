@@ -8,19 +8,19 @@ import time
 import urllib.error
 import urllib.request
 
-import torch
-from diffusers import DPMSolverMultistepScheduler, StableDiffusionPipeline
 from PIL import Image
 
-from src.gan import Generator, TextEncoder
 from src.paths import find_weight, get_paths
 
 MODEL_ORDER = ["sd_lora", "sd_base", "gan"]
 LORA_FILE = "pytorch_lora_weights.safetensors"
 
 
-def load_gan(path, device: str = "cpu") -> Generator:
+def load_gan(path, device: str = "cpu"):
     """Load weights/gan/generator.pt as an eval-mode Generator; text_model_id is attached to it."""
+    import torch
+    from src.gan import Generator
+
     ckpt = torch.load(path, map_location=device, weights_only=False)
     gen = Generator(**ckpt["config"]).to(device).eval()
     gen.load_state_dict(ckpt["state_dict"])
@@ -35,6 +35,18 @@ class FashionGenerator:
                  safety_checker: bool | None = None):
         self.cfg = cfg
         self.paths = get_paths(cfg["smoke"])
+        self.pipe = None
+        self.gan = None
+        self.text_encoder = None
+        self.lora_loaded = False
+        self.remote_url = os.environ.get("GFD_INFERENCE_URL", "").strip()
+        if self.remote_url:
+            self.device = "remote"
+            self.dtype = None
+            logging.info("Using remote inference URL: %s", self.remote_url)
+            return
+        import torch
+
         if torch.cuda.is_available():
             self.device = "cuda"
             self.dtype = torch.float16
@@ -45,14 +57,6 @@ class FashionGenerator:
             self.device = "cpu"
             self.dtype = torch.float32
             torch.set_num_threads(max(1, os.cpu_count() or 4))
-        self.pipe = None
-        self.gan = None
-        self.text_encoder = None
-        self.lora_loaded = False
-        self.remote_url = os.environ.get("GFD_INFERENCE_URL", "").strip()
-        if self.remote_url:
-            logging.info("Using remote inference URL: %s", self.remote_url)
-            return
         safety = cfg["generate"]["safety_checker"] if safety_checker is None else safety_checker
         if load_sd:
             try:
@@ -69,6 +73,9 @@ class FashionGenerator:
                 logging.warning("GAN could not be loaded (%s); gan disabled.", err)
 
     def _load_sd(self, safety: bool) -> None:
+        import torch
+        from diffusers import DPMSolverMultistepScheduler, StableDiffusionPipeline
+
         sd = self.cfg["sd"]
         # Load the fp16 files when the variant is fp16 so the cached download is reused, then cast on CPU.
         kwargs = {"torch_dtype": torch.float16 if sd["variant"] == "fp16" else self.dtype}
@@ -98,6 +105,8 @@ class FashionGenerator:
         self.pipe = pipe
 
     def _load_gan(self) -> None:
+        from src.gan import TextEncoder
+
         gan_path = find_weight(self.paths, "gan/generator.pt")
         if gan_path is None:
             logging.warning("GAN weights not found; gan disabled.")
@@ -149,24 +158,29 @@ class FashionGenerator:
         return images
 
     def _sync(self) -> None:
-        if self.device == "cuda":
-            torch.cuda.synchronize()
-        elif self.device == "mps":
-            torch.mps.synchronize()
+        if self.device in ("cuda", "mps"):
+            import torch
+            if self.device == "cuda":
+                torch.cuda.synchronize()
+            else:
+                torch.mps.synchronize()
 
-    @torch.no_grad()
     def generate_raw_gan(self, prompts: list, seeds: list) -> list:
         """GAN images at native 128 px, one prompt per seed; z drawn on CPU per seed for portability."""
-        z = torch.stack([torch.randn(self.gan.z_dim, generator=torch.Generator().manual_seed(s))
-                         for s in seeds])
-        e = self.text_encoder.encode(prompts)
-        out = self.gan(z.to(self.device), e).clamp(-1, 1)
-        arr = ((out + 1) * 127.5).round().byte().permute(0, 2, 3, 1).cpu().numpy()
+        import torch
+
+        with torch.no_grad():
+            z = torch.stack([torch.randn(self.gan.z_dim, generator=torch.Generator().manual_seed(s))
+                             for s in seeds])
+            e = self.text_encoder.encode(prompts)
+            out = self.gan(z.to(self.device), e).clamp(-1, 1)
+            arr = ((out + 1) * 127.5).round().byte().permute(0, 2, 3, 1).cpu().numpy()
         return [Image.fromarray(a) for a in arr]
 
-    @torch.no_grad()
     def _sd(self, prompts: list, seeds: list, steps: int, guidance: float, use_lora: bool,
             resolution: int | None = None):
+        import torch
+
         if use_lora:
             self.pipe.enable_lora()
         elif self.lora_loaded:
@@ -182,15 +196,15 @@ class FashionGenerator:
             "width": res,
             "generator": gens,
         }
-        if self.pipe.vae.dtype != self.dtype:
-            latents = self.pipe(**call_kw, output_type="latent").images.to(dtype=self.pipe.vae.dtype)
-            image = self.pipe.vae.decode(latents / self.pipe.vae.config.scaling_factor, return_dict=False)[0]
-            return self.pipe.image_processor.postprocess(image, output_type="pil"), 0
-        out = self.pipe(**call_kw)
+        with torch.no_grad():
+            if self.pipe.vae.dtype != self.dtype:
+                latents = self.pipe(**call_kw, output_type="latent").images.to(dtype=self.pipe.vae.dtype)
+                image = self.pipe.vae.decode(latents / self.pipe.vae.config.scaling_factor, return_dict=False)[0]
+                return self.pipe.image_processor.postprocess(image, output_type="pil"), 0
+            out = self.pipe(**call_kw)
         flags = getattr(out, "nsfw_content_detected", None) or []
         return out.images, int(sum(bool(f) for f in flags))
 
-    @torch.no_grad()
     def generate_batch(self, prompts: list, seeds: list, model: str, steps: int, guidance: float) -> list:
         """Native-resolution images, one per (prompt, seed) pair; used by evaluation."""
         if model == "gan":
@@ -222,12 +236,15 @@ class FashionGenerator:
             self._sync()
             seconds = time.perf_counter() - start
             if self.device == "mps":
+                import torch
                 torch.mps.empty_cache()
-        except (torch.cuda.OutOfMemoryError, RuntimeError) as err:
+        except RuntimeError as err:
             if self.device == "cuda":
+                import torch
                 torch.cuda.empty_cache()
                 raise RuntimeError("GPU out of memory, try fewer images") from err
             if self.device == "mps":
+                import torch
                 torch.mps.empty_cache()
                 if "out of memory" in str(err).lower():
                     raise RuntimeError("MPS out of memory, try lower resolution (256px) or fewer images") from err
